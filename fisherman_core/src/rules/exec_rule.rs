@@ -1,5 +1,5 @@
 use crate::context::Context;
-use crate::rules::{ExecutionMode, Rule, RuleResult};
+use crate::rules::{Rule, RuleResult};
 use anyhow::Result;
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -32,10 +32,6 @@ impl std::fmt::Display for ExecRule {
 #[async_trait]
 #[typetag::serde(name = "exec")]
 impl Rule for ExecRule {
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Async
-    }
-
     async fn check(&self, ctx: &dyn Context) -> Result<RuleResult> {
         let variables = ctx.variables()?;
         let mut env_map: Env = env::vars().collect();

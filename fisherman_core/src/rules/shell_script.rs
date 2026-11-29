@@ -1,5 +1,5 @@
 use crate::context::Context;
-use crate::rules::{ExecutionMode, Rule, RuleResult};
+use crate::rules::{Rule, RuleResult};
 use anyhow::Result;
 use async_trait::async_trait;
 use run_script::{ScriptOptions, run};
@@ -25,10 +25,6 @@ static SHELL_SCRIPT_NAME: &str = "shell";
 #[async_trait]
 #[typetag::serde(name = "shell")]
 impl Rule for ShellScriptRule {
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Async
-    }
-
     async fn check(&self, ctx: &dyn Context) -> Result<RuleResult> {
         let mut options = ScriptOptions::new();
         options.env_vars = self.env.clone();
@@ -37,13 +33,22 @@ impl Rule for ShellScriptRule {
 
         // `run_script` has no async API and blocks until the shell exits, so it
         // must not run on a runtime worker thread.
-        let (code, output, _) =
+        let (code, output, error) =
             spawn_blocking(move || run(script.as_str(), &vec![], &options)).await??;
 
         if code != 0 {
+            // Linters often report on stdout, so keep both streams for the user.
+            let details = [output.trim_end(), error.trim_end()]
+                .into_iter()
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
             return Ok(RuleResult::Failure {
                 name: SHELL_SCRIPT_NAME.into(),
-                message: format!("exit code: {}", code),
+                message: match details.is_empty() {
+                    true => format!("exit code: {}", code),
+                    false => format!("exit code: {}\n{}", code, details),
+                },
             });
         }
 
@@ -158,6 +163,20 @@ mod tests {
         };
         assert_eq!(name, "shell");
         assert_eq!(message, "exit code: 1");
+    }
+
+    #[tokio::test]
+    async fn test_shell_script_failure_reports_output() {
+        let script = ShellScriptRule {
+            script: t!("echo 'checked 3 files'; echo 'x is unused' >&2; exit 2"),
+            env: None,
+        };
+
+        let result = script.check(&mock_ctx()).await.unwrap();
+        let RuleResult::Failure { message, .. } = result else {
+            unreachable!("Expected Failure");
+        };
+        assert_eq!(message, "exit code: 2\nchecked 3 files\nx is unused");
     }
 
     #[tokio::test]

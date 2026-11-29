@@ -1,5 +1,5 @@
 use crate::context::Context;
-use crate::rules::{ExecutionMode, Rule, RuleResult};
+use crate::rules::{Rule, RuleResult};
 use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
 use glob::glob;
@@ -44,10 +44,6 @@ async fn ensure_parent_exists(path: &Path) -> Result<()> {
 #[async_trait]
 #[typetag::serde(name = "copy-files")]
 impl Rule for CopyFilesRule {
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Async
-    }
-
     async fn check(&self, ctx: &dyn Context) -> Result<RuleResult> {
         let variables = ctx.variables()?;
         let compiled_glob = self.glob.compile(&variables)?;

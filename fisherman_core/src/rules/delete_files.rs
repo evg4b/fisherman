@@ -1,5 +1,5 @@
 use crate::context::Context;
-use crate::rules::{ExecutionMode, Rule, RuleResult};
+use crate::rules::{Rule, RuleResult};
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use glob::{GlobResult, glob};
@@ -24,10 +24,6 @@ impl std::fmt::Display for DeleteFilesRule {
 #[async_trait]
 #[typetag::serde(name = "delete-files")]
 impl Rule for DeleteFilesRule {
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Async
-    }
-
     async fn check(&self, ctx: &dyn Context) -> Result<RuleResult> {
         let variables = ctx.variables()?;
         let glob_pattern = self.glob.compile(&variables)?;
