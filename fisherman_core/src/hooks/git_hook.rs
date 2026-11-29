@@ -142,8 +142,7 @@ impl GitHook {
         }
 
         if hook_exists {
-            // Never overwrite an existing backup: on a repeated --force the current
-            // hook is usually our own, and the backup holds the user's original.
+            // Keep the first backup: it holds the user's original hook.
             let backup_path = hook_path.with_extension("bkp");
             if !fs::try_exists(&backup_path).await? {
                 fs::copy(hook_path, backup_path).await?;

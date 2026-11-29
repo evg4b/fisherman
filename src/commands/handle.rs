@@ -32,8 +32,6 @@ impl CliCommand for HandleCommand {
 
         let mut failed = false;
         for rule in rules {
-            // A rule that errors (bad template, missing binary) is reported as that
-            // rule's failure, so the remaining rules still run and get printed.
             let result = rule
                 .check_rule(context)
                 .await

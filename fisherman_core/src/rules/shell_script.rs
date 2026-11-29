@@ -37,7 +37,6 @@ impl Rule for ShellScriptRule {
             spawn_blocking(move || run(script.as_str(), &vec![], &options)).await??;
 
         if code != 0 {
-            // Linters often report on stdout, so keep both streams for the user.
             let details = [output.trim_end(), error.trim_end()]
                 .into_iter()
                 .filter(|text| !text.is_empty())
@@ -179,7 +178,7 @@ mod tests {
         let RuleResult::Failure { message, .. } = result else {
             unreachable!("Expected Failure");
         };
-        // cmd keeps trailing spaces and CRLF, so check content, not exact text.
+        // cmd adds trailing spaces and CRLF.
         assert!(message.starts_with("exit code: 2\n"), "{message:?}");
         assert!(message.contains("checked 3 files"), "{message:?}");
         assert!(message.contains("x is unused"), "{message:?}");

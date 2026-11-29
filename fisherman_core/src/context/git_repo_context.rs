@@ -134,13 +134,11 @@ impl Context for GitRepoContext {
 }
 
 impl GitRepoContext {
-    /// Finds the repository containing `cwd`, so subfolders and worktrees work.
     pub fn new(cwd: PathBuf) -> Result<Self> {
         let repo = Repository::discover(&cwd)?;
-        // Collecting components drops the trailing slash libgit2 puts on paths.
+        // libgit2 returns the workdir with a trailing slash.
         let root: PathBuf = repo.workdir().unwrap_or(repo.path()).components().collect();
-        // Worktrees share the main repository's hooks; core.hooksPath overrides both
-        // and is relative to the working tree root, like git resolves it.
+        // A relative core.hooksPath is resolved against the work tree, as git does.
         let hooks_dir = match repo.config()?.get_path("core.hooksPath") {
             Ok(path) => root.join(path),
             Err(_) => repo.commondir().join("hooks"),
@@ -182,8 +180,7 @@ pub mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    /// The real path libgit2 reports: symlinks resolved (/var -> /private/var on
-    /// macOS) but without the `\\?\` prefix `canonicalize` adds on Windows.
+    // canonicalize adds a `\\?\` prefix on Windows that libgit2 paths lack.
     fn real_path(path: &Path) -> Result<PathBuf> {
         let path = path.canonicalize()?;
         Ok(PathBuf::from(path.to_string_lossy().trim_start_matches(r"\\?\")))
@@ -447,7 +444,6 @@ pub mod tests {
         let ctx = GitRepoContext::new(root.join("sub"))?;
 
         assert_eq!(ctx.repo_path(), root);
-        // No trailing separator, so `repo_path` regexes ending in `$` still match.
         assert!(!ctx.repo_path().to_string_lossy().ends_with(['/', '\\']));
         assert_eq!(ctx.hooks_dir(), root.join(".git/hooks"));
         Ok(())
