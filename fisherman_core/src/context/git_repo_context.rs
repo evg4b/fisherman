@@ -182,6 +182,13 @@ pub mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    /// The real path libgit2 reports: symlinks resolved (/var -> /private/var on
+    /// macOS) but without the `\\?\` prefix `canonicalize` adds on Windows.
+    fn real_path(path: &Path) -> Result<PathBuf> {
+        let path = path.canonicalize()?;
+        Ok(PathBuf::from(path.to_string_lossy().trim_start_matches(r"\\?\")))
+    }
+
     fn init_ctx(path: &std::path::Path) -> Result<GitRepoContext> {
         Repository::init(path)?;
         GitRepoContext::new(path.to_path_buf())
@@ -191,8 +198,7 @@ pub mod tests {
     fn test_context_initialization() -> Result<()> {
         let temp_dir = tempdir()?;
         let ctx = init_ctx(temp_dir.path())?;
-        // libgit2 resolves symlinks, e.g. /var -> /private/var on macOS.
-        let root = temp_dir.path().canonicalize()?;
+        let root = real_path(temp_dir.path())?;
         assert_eq!(ctx.repo_path(), root);
         assert_eq!(ctx.root, root);
         assert_eq!(ctx.bin, std::env::current_exe()?);
@@ -203,7 +209,7 @@ pub mod tests {
     fn test_hooks_dir() -> Result<()> {
         let temp_dir = tempdir()?;
         let ctx = init_ctx(temp_dir.path())?;
-        assert_eq!(ctx.hooks_dir(), temp_dir.path().canonicalize()?.join(".git/hooks"));
+        assert_eq!(ctx.hooks_dir(), real_path(temp_dir.path())?.join(".git/hooks"));
         Ok(())
     }
 
@@ -434,14 +440,15 @@ pub mod tests {
     #[test]
     fn test_new_from_subfolder_uses_repo_root() -> Result<()> {
         let temp_dir = tempdir()?;
-        let root = temp_dir.path().canonicalize()?;
+        let root = real_path(temp_dir.path())?;
         Repository::init(&root)?;
         fs::create_dir(root.join("sub"))?;
 
         let ctx = GitRepoContext::new(root.join("sub"))?;
 
-        // No trailing slash, so `repo_path` regexes ending in `$` still match.
-        assert_eq!(ctx.repo_path().to_string_lossy(), root.to_string_lossy());
+        assert_eq!(ctx.repo_path(), root);
+        // No trailing separator, so `repo_path` regexes ending in `$` still match.
+        assert!(!ctx.repo_path().to_string_lossy().ends_with(['/', '\\']));
         assert_eq!(ctx.hooks_dir(), root.join(".git/hooks"));
         Ok(())
     }
@@ -449,7 +456,7 @@ pub mod tests {
     #[test]
     fn test_worktree_uses_main_repo_hooks_dir() -> Result<()> {
         let temp_dir = tempdir()?;
-        let root = temp_dir.path().canonicalize()?;
+        let root = real_path(temp_dir.path())?;
         let main = root.join("main");
         fs::create_dir(&main)?;
         init_ctx_with_commit(&main)?;
@@ -465,7 +472,7 @@ pub mod tests {
     #[test]
     fn test_hooks_dir_respects_core_hooks_path() -> Result<()> {
         let temp_dir = tempdir()?;
-        let root = temp_dir.path().canonicalize()?;
+        let root = real_path(temp_dir.path())?;
         let repo = Repository::init(&root)?;
         repo.config()?.set_str("core.hooksPath", ".githooks")?;
 

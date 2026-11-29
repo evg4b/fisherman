@@ -168,7 +168,10 @@ mod tests {
     #[tokio::test]
     async fn test_shell_script_failure_reports_output() {
         let script = ShellScriptRule {
-            script: t!("echo 'checked 3 files'; echo 'x is unused' >&2; exit 2"),
+            #[cfg(not(windows))]
+            script: t!("echo checked 3 files\necho x is unused 1>&2\nexit 2"),
+            #[cfg(windows)]
+            script: t!("echo checked 3 files\necho x is unused 1>&2\nexit /b 2"),
             env: None,
         };
 
@@ -176,7 +179,10 @@ mod tests {
         let RuleResult::Failure { message, .. } = result else {
             unreachable!("Expected Failure");
         };
-        assert_eq!(message, "exit code: 2\nchecked 3 files\nx is unused");
+        // cmd keeps trailing spaces and CRLF, so check content, not exact text.
+        assert!(message.starts_with("exit code: 2\n"), "{message:?}");
+        assert!(message.contains("checked 3 files"), "{message:?}");
+        assert!(message.contains("x is unused"), "{message:?}");
     }
 
     #[tokio::test]
