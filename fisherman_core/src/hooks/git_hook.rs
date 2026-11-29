@@ -142,7 +142,11 @@ impl GitHook {
         }
 
         if hook_exists {
-            fs::copy(hook_path, hook_path.with_extension("bkp")).await?;
+            // Keep the first backup: it holds the user's original hook.
+            let backup_path = hook_path.with_extension("bkp");
+            if !fs::try_exists(&backup_path).await? {
+                fs::copy(hook_path, backup_path).await?;
+            }
             fs::remove_file(hook_path).await?;
         }
 
@@ -344,6 +348,28 @@ mod tests {
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();
         assert!(err_msg.contains("pre-commit"));
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn repeated_force_install_keeps_original_backup() -> Result<()> {
+        let dir = TempDir::new()?;
+
+        let mut ctx = MockContext::new();
+        ctx.expect_hooks_dir()
+            .return_const(dir.path().to_path_buf());
+        ctx.expect_bin()
+            .return_const(PathBuf::from("/usr/bin/fisherman"));
+
+        let hook = GitHook::PreCommit;
+        fs::write(dir.path().join("pre-commit"), "original hook").await?;
+
+        hook.install(&ctx, true).await?;
+        hook.install(&ctx, true).await?;
+
+        let backup = fs::read_to_string(dir.path().join("pre-commit.bkp")).await?;
+        assert_eq!(backup, "original hook");
 
         Ok(())
     }

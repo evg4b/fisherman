@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 pub struct GitRepoContext {
     configuration: Arc<Configuration>,
     repo: Mutex<Repository>,
-    cwd: PathBuf,
+    root: PathBuf,
+    hooks_dir: PathBuf,
     bin: PathBuf,
     message_file: Option<PathBuf>,
     extract: Option<Vec<String>>,
@@ -20,11 +21,11 @@ pub struct GitRepoContext {
 
 impl Context for GitRepoContext {
     fn repo_path(&self) -> &Path {
-        self.cwd.as_path()
+        self.root.as_path()
     }
 
     fn hooks_dir(&self) -> PathBuf {
-        self.cwd.join(".git/hooks")
+        self.hooks_dir.clone()
     }
 
     fn bin(&self) -> &Path {
@@ -62,7 +63,8 @@ impl Context for GitRepoContext {
         Ok(Box::new(GitRepoContext {
             configuration: self.configuration.clone(),
             repo: Mutex::new(Repository::open(self.repo_path())?),
-            cwd: self.cwd.clone(),
+            root: self.root.clone(),
+            hooks_dir: self.hooks_dir.clone(),
             bin: self.bin.clone(),
             message_file: self.message_file.clone(),
             extract: Option::from(extract.to_vec()),
@@ -133,13 +135,21 @@ impl Context for GitRepoContext {
 
 impl GitRepoContext {
     pub fn new(cwd: PathBuf) -> Result<Self> {
-        let repo = Repository::open(&cwd)?;
+        let repo = Repository::discover(&cwd)?;
+        // libgit2 returns the workdir with a trailing slash.
+        let root: PathBuf = repo.workdir().unwrap_or(repo.path()).components().collect();
+        // A relative core.hooksPath is resolved against the work tree, as git does.
+        let hooks_dir = match repo.config()?.get_path("core.hooksPath") {
+            Ok(path) => root.join(path),
+            Err(_) => repo.commondir().join("hooks"),
+        };
         let bin = std::env::current_exe()?;
 
         Ok(Self {
-            configuration: Arc::new(Configuration::load(cwd.as_path())?),
+            configuration: Arc::new(Configuration::load(root.as_path())?),
             repo: Mutex::new(repo),
-            cwd,
+            root,
+            hooks_dir,
             bin,
             message_file: None,
             extract: None,
@@ -158,9 +168,9 @@ impl Display for GitRepoContext {
         let repo_path = self.repo.lock().map(|r| r.path().to_path_buf()).ok();
         write!(
             f,
-            "Context {{ repo: {:?}, cwd: {:?} }}",
+            "Context {{ repo: {:?}, root: {:?} }}",
             repo_path.map(|p| p.display().to_string()).unwrap_or_else(|| "<locked>".to_string()),
-            self.cwd
+            self.root
         )
     }
 }
@@ -169,6 +179,12 @@ impl Display for GitRepoContext {
 pub mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    // canonicalize adds a `\\?\` prefix on Windows that libgit2 paths lack.
+    fn real_path(path: &Path) -> Result<PathBuf> {
+        let path = path.canonicalize()?;
+        Ok(PathBuf::from(path.to_string_lossy().trim_start_matches(r"\\?\")))
+    }
 
     fn init_ctx(path: &std::path::Path) -> Result<GitRepoContext> {
         Repository::init(path)?;
@@ -179,8 +195,9 @@ pub mod tests {
     fn test_context_initialization() -> Result<()> {
         let temp_dir = tempdir()?;
         let ctx = init_ctx(temp_dir.path())?;
-        assert_eq!(ctx.repo_path(), temp_dir.path());
-        assert_eq!(ctx.cwd, temp_dir.path());
+        let root = real_path(temp_dir.path())?;
+        assert_eq!(ctx.repo_path(), root);
+        assert_eq!(ctx.root, root);
         assert_eq!(ctx.bin, std::env::current_exe()?);
         Ok(())
     }
@@ -189,7 +206,7 @@ pub mod tests {
     fn test_hooks_dir() -> Result<()> {
         let temp_dir = tempdir()?;
         let ctx = init_ctx(temp_dir.path())?;
-        assert_eq!(ctx.hooks_dir(), temp_dir.path().join(".git/hooks"));
+        assert_eq!(ctx.hooks_dir(), real_path(temp_dir.path())?.join(".git/hooks"));
         Ok(())
     }
 
@@ -414,6 +431,50 @@ pub mod tests {
         let ctx = init_ctx(temp_dir.path())?;
         let config = ctx.configuration();
         assert!(config.hooks.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn test_new_from_subfolder_uses_repo_root() -> Result<()> {
+        let temp_dir = tempdir()?;
+        let root = real_path(temp_dir.path())?;
+        Repository::init(&root)?;
+        fs::create_dir(root.join("sub"))?;
+
+        let ctx = GitRepoContext::new(root.join("sub"))?;
+
+        assert_eq!(ctx.repo_path(), root);
+        assert!(!ctx.repo_path().to_string_lossy().ends_with(['/', '\\']));
+        assert_eq!(ctx.hooks_dir(), root.join(".git/hooks"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_worktree_uses_main_repo_hooks_dir() -> Result<()> {
+        let temp_dir = tempdir()?;
+        let root = real_path(temp_dir.path())?;
+        let main = root.join("main");
+        fs::create_dir(&main)?;
+        init_ctx_with_commit(&main)?;
+        Repository::open(&main)?.worktree("wt", &root.join("wt"), None)?;
+
+        let ctx = GitRepoContext::new(root.join("wt"))?;
+
+        assert_eq!(ctx.repo_path(), root.join("wt"));
+        assert_eq!(ctx.hooks_dir(), main.join(".git/hooks"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_hooks_dir_respects_core_hooks_path() -> Result<()> {
+        let temp_dir = tempdir()?;
+        let root = real_path(temp_dir.path())?;
+        let repo = Repository::init(&root)?;
+        repo.config()?.set_str("core.hooksPath", ".githooks")?;
+
+        let ctx = GitRepoContext::new(root.clone())?;
+
+        assert_eq!(ctx.hooks_dir(), root.join(".githooks"));
         Ok(())
     }
 }

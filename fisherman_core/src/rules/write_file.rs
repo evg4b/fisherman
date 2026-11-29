@@ -1,5 +1,5 @@
 use crate::context::Context;
-use crate::rules::{ExecutionMode, Rule, RuleResult};
+use crate::rules::{Rule, RuleResult};
 use anyhow::Result;
 use async_trait::async_trait;
 use template_str::TemplateString;
@@ -22,10 +22,6 @@ impl std::fmt::Display for WriteFileRule {
 #[async_trait]
 #[typetag::serde(name = "write-file")]
 impl Rule for WriteFileRule {
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Async
-    }
-
     async fn check(&self, ctx: &dyn Context) -> Result<RuleResult> {
         let variables = ctx.variables()?;
         let path = self.path.compile(&variables)?;
@@ -37,6 +33,7 @@ impl Rule for WriteFileRule {
             .write(true)
             .create(true)
             .append(append)
+            .truncate(!append)
             .open(path)
             .await?;
 

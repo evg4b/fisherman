@@ -41,7 +41,7 @@ fn write_file_overwrites_existing() {
 
     ctx.setup_with_history_and_install(&config, ConfigFormat::Toml, &[("initial", &[
         ("test.txt", "initial"),
-        ("output.txt", "old content")
+        ("output.txt", "much longer old content")
     ])]);
 
     ctx.git_commit_allow_empty_success("test commit");
